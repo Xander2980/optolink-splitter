@@ -156,12 +156,18 @@ class WriteTests(unittest.TestCase):
 
     def test_verified_and_rate_limited(self):
         d = Diagnostics(AdvancedConfig.parse({"verified_writes":True,"write_min_interval":30}))
-        read = Mock(side_effect=[(1,0x1234,b"\x01"),(1,0x1234,b"*")])
+        read = Mock(side_effect=[(1,0x1234,b"\x01"),(1,0x1234,b"*"),(1,0x1234,b"*"),(1,0x1234,b"+")])
         execute = Mock(return_value=(1,b"",42,"ok"))
         self.assertEqual(guarded_write("write;0x1234;1;42","mqtt",d,read,execute,Mock())[0],1)
         self.assertEqual(d.audit[-1]["status"],"verified")
-        self.assertNotEqual(guarded_write("write;0x1234;1;43","mqtt",d,read,execute,Mock())[0],1)
-        execute.assert_called_once()
+        self.assertNotIn("waited",d.audit[-1])
+        with patch("advanced_write.time.sleep") as sleep:
+            self.assertEqual(guarded_write("write;0x1234;1;43","mqtt",d,read,execute,Mock())[0],1)
+        sleep.assert_called_once()
+        self.assertGreater(sleep.call_args[0][0],29)
+        self.assertEqual(d.audit[-1]["status"],"verified")
+        self.assertIn("waited",d.audit[-1])
+        self.assertEqual(execute.call_count,2)
 
 
 class WebTests(unittest.TestCase):

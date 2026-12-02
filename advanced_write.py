@@ -22,6 +22,16 @@ def parse_write(command):
     return addr, data
 
 
+def wait_min_interval(diag, event):
+    """Hold a write until write_min_interval has passed since the last one (instead of rejecting it)."""
+    if diag.last_write is None:
+        return
+    remaining = diag.config.write_min_interval - (time.monotonic() - diag.last_write)
+    if remaining > 0:
+        event["waited"] = round(remaining, 3)
+        time.sleep(remaining)
+
+
 def guarded_write(command, source, diag, read, execute, pause):
     """Run on the existing serial worker. No write retries or rollback writes."""
     cfg = diag.config
@@ -41,8 +51,7 @@ def guarded_write(command, source, diag, read, execute, pause):
     if parsed is None:
         if cfg.verified_writes or cfg.require_profile_for_writes or diag.profile is not None:
             return reject("opaque_command")
-        if diag.last_write is not None and time.monotonic() - diag.last_write < cfg.write_min_interval:
-            return reject("rate_limit")
+        wait_min_interval(diag, event)
         diag.last_write = time.monotonic()
         result = execute()
         return finish("unverified_legacy" if result[0] == 1 else "failed", result)
@@ -57,8 +66,7 @@ def guarded_write(command, source, diag, read, execute, pause):
         value = int.from_bytes(target, "little", signed=rule.get("signed", False))
         if (lo is not None and value < lo) or (hi is not None and value > hi):
             return reject("profile_limit")
-    if diag.last_write is not None and time.monotonic() - diag.last_write < cfg.write_min_interval:
-        return reject("rate_limit")
+    wait_min_interval(diag, event)
     if not cfg.verified_writes:
         diag.last_write = time.monotonic()
         result = execute()
