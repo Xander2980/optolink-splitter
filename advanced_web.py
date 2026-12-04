@@ -4,6 +4,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import ssl
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -145,6 +146,12 @@ def start_web(config, store):
     if not local and not password:
         LOG.warning("Dashboard reachable on %s:%s without password (web_require_password=False)", config.web_host, config.web_port)
     server = LimitedServer((config.web_host, config.web_port), make_handler(store, password))
+    if config.web_ssl_cert:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(config.web_ssl_cert, config.web_ssl_key or None)
+        server.socket = ctx.wrap_socket(server.socket, server_side=True)
+        LOG.info("Dashboard uses TLS (%s)", config.web_ssl_cert)
     thread = threading.Thread(target=server.serve_forever, name="optolink-web", daemon=True)
     thread.start()
     return server, thread
