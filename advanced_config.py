@@ -20,6 +20,8 @@ class AdvancedConfig:
     web_enabled: bool = True
     web_host: str = "127.0.0.1"
     web_port: int = 8080
+    web_ssl_cert: str = ""
+    web_ssl_key: str = ""
     web_password_env: str = "OPTOLINK_WEB_PASSWORD"
     web_require_password: bool = True
     telemetry_interval: float = 10
