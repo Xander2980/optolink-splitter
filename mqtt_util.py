@@ -62,6 +62,9 @@ def on_connect(client, userdata, flags, reason_code, properties):
     ]
     if settings.mqtt_listen != None:
         subscriptions.append((settings.mqtt_listen, 0))
+    # haus-fixes: eigenes LWT mitlesen; ein verspaetetes "offline" der alten
+    # Broker-Sitzung (Keep-alive-Timeout) ueberschreibt sonst das "online"
+    subscriptions.append((settings.mqtt_topic + "/LWT", 1))
     client.subscribe(subscriptions)
     logger.debug(f"Subscribed to topic patterns: {subscriptions}")
     
@@ -73,6 +76,11 @@ def on_disconnect(client, userdata, flags, reason_code, properties):
 
 def on_message(client, userdata, msg):
     logger.debug(f"MQTT recd: {msg.topic}, {msg.payload}")
+    if str(msg.topic) == settings.mqtt_topic + "/LWT":
+        if msg.payload == b"offline" and optolink_ready and client.is_connected():
+            logger.warning("Stale LWT 'offline' received while connected - republishing status")
+            publish_connection_status(client)
+        return
     if(settings.mqtt_listen is None):
         logger.warning(f"MQTT recd: Topic = {msg.topic}, Payload = {msg.payload}")  # ErrMsg oder so?
         return
