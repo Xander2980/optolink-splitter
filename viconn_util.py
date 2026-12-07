@@ -122,6 +122,40 @@ def detect_vs1(serVicon:serial.Serial, serOpto:serial.Serial, timeout:float) -> 
     return False
 
 
+# Vitoconnect-Anmeldung (VS2) selbst beantworten, ohne den Kessel zu stoeren ---------------
+def emulate_vs2_handshake(serVicon:serial.Serial) -> bool:
+    """Wartet auf die VS2-Anmeldung der Vitoconnect und beantwortet sie selbst.
+    0x04 -> 0x05, 0x16 0x00 0x00 -> 0x06. Nichts davon geht an den Kessel.
+    Gibt True zurueck, sobald die Anmeldung erfolgt ist, False bei exit_flag/shutdown."""
+    buf = bytearray([0xFF, 0xFF, 0xFF])
+    last_enq = 0.0
+    viconnlog.do_log("emulate_vs2_handshake...")
+    while not exit_flag and not utils.shutdown_event.is_set():
+        data = serVicon.read()
+        if data:
+            viconnlog.do_log(data, "M")
+            for b in data:
+                buf.pop(0)
+                buf.append(b)
+                if b == 0x04:
+                    serVicon.write(bytes([0x05]))
+                    last_enq = time.monotonic()
+                elif buf == bytearray([0x16, 0x00, 0x00]):
+                    serVicon.write(bytes([0x06]))
+                    viconnlog.do_log("vs2 handshake emulated")
+                    return True
+        else:
+            # wie der Kessel im Ruhezustand: regelmaessig ENQ anbieten
+            if time.monotonic() - last_enq > 2.0:
+                try:
+                    serVicon.write(bytes([0x05]))
+                except Exception:
+                    pass
+                last_enq = time.monotonic()
+            time.sleep(0.01)
+    return False
+
+
 # Bound queued master requests and avoid a producer/consumer race.
 _vicon_requests = Queue(maxsize=16)
 
@@ -148,9 +182,11 @@ def listen_to_Vitoconnect(servicon: serial.Serial, pubcallback=None) -> None:
                 raise RuntimeError("Vitoconnect queue overflow; resync required") from exc
             utils.work_event.set()
             timeout = 0
-        elif retcode == 0xff and timeout < 1:
+        elif retcode == 0xff:
+            # Pause der Vitoconnect ist kein Fehler: weiter lauschen
             timeout += 1
-            viconnlog.do_log(data, f"TO {timeout}")
+            if timeout == 1:
+                viconnlog.do_log(data, f"TO {timeout}")
         else:
             viconnlog.do_log(data, f"X {retcode:02x}")
             raise RuntimeError(f"Error {retcode:02x} receiving Vitoconnect request")

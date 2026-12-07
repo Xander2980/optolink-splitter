@@ -225,22 +225,29 @@ def olbreath(retcode: int) -> None:
 # Vicon listener +++++++++++++++++++++++++++++
 def vicon_thread_func(serViCon: serial.Serial, serViDev: serial.Serial) -> None:
     """
-    Thread to receive Vitoconnect requests
+    Thread to receive Vitoconnect requests.
+    VS2: die Anmeldung der Vitoconnect wird selbst beantwortet; faellt sie weg,
+    wird wieder auf eine Anmeldung gewartet. Der Splitter laeuft unabhaengig weiter.
     """
     print("running Vitoconnect listener")
-    try:
-        callback = mqtt_publ_viconn if settings.viconn_to_mqtt else None
-        viconn_util.listen_to_Vitoconnect(serViCon, callback)
-    except Exception as e:
-        if viconn_util.exit_flag:
-            return
-        msg = f"Error in listen_to_Vitoconnect: {e}"
-        viconnlog.do_log(msg)
-        logger.error(f"{msg} -> re-init")
-        mqtt_publ_debug(msg)
-        viconn_util.exit_flag = True
-        utils.restart_event.set()  # Hauptprogramm signalisiert, dass ein Neustart noetig ist
-        return  # Thread wird beendet
+    callback = mqtt_publ_viconn if settings.viconn_to_mqtt else None
+    while not viconn_util.exit_flag and not utils.shutdown_event.is_set():
+        try:
+            if not viconn_util.emulate_vs2_handshake(serViCon):
+                return
+            msg = "Vitoconnect detected operational"
+            viconnlog.do_log(msg)
+            logger.info(msg)
+            viconn_util.clear_requests()
+            viconn_util.listen_to_Vitoconnect(serViCon, callback)
+        except Exception as e:
+            if viconn_util.exit_flag:
+                return
+            viconn_util.clear_requests()
+            msg = f"Vitoconnect lost ({e}) -> waiting for new handshake"
+            viconnlog.do_log(msg)
+            logger.info(msg)
+            time.sleep(0.5)
 
 
 # TCP loop +++++++++++++++++++++++++++++
@@ -600,9 +607,6 @@ def run_main() -> None:
             else:
                 # === this is a re-start ======
                 state.num_restarts += 1
-                if state.num_vicon_tries > settings.max_vicon_tries:
-                    # continue without vitoconnect 
-                    settings.port_vitoconnect = None
                 utils.restart_event.clear()
                 utils.reset_comm_errors()
                 state.poll_pointer = 0
@@ -704,38 +708,23 @@ def run_main() -> None:
             # run VS2 connection 
             # ----------------------
 
-            if(serVitoConnnect is not None):
-                state.num_vicon_tries += 1
+            # Protokoll/Kommunikation am Slave immer sofort selbst initialisieren
+            spr = "VS2/300" if not settings.vs1protocol else "VS1/KW"
+            if(not vs12_adapter.init_protocol(serOptolink)):        # type: ignore
+                raise Exception(f"init_protocol {spr} failed")  # schlecht fuer KW Protokoll
+            logger.info(f"{spr} protocol initialized")
 
+            if(serVitoConnnect is not None):
                 # reset vicon_request buffer
                 viconn_util.clear_requests()
-
-                # Vitoconncet logging
                 if(settings.log_vitoconnect):
                     if(viconnlog.log_handle is None):
                         viconnlog.open_log()
-
-                # detect/init Protokol ++++++++++++
-                logger.info("awaiting Vitoconnect being operational...")
-                if not vs12_adapter.wait_for_vicon(serVitoConnnect, serOptolink, settings.vs2timeout):      # type: ignore
-                    raise Exception("Vitoconnect not detected operational within timeout")
-                msg = "Vitoconnect detected operational"
-                viconnlog.do_log(msg)           
-                logger.info(msg)
-
-                # listen to vicon ++++++++++++
-                # run reception thread
-                
+                # Vitoconnect wird im Hintergrund erkannt und eingebunden, sobald sie sich meldet
+                logger.info("Vitoconnect listener started (independent mode)")
                 viconn_util.exit_flag = False
                 vicon_thread = threading.Thread(target=vicon_thread_func, args=(serVitoConnnect, serOptolink), daemon=True)
                 vicon_thread.start()
-
-            else:
-                # Protokoll/Kommunikation am Slave initialisieren
-                spr = "VS2/300" if not settings.vs1protocol else "VS1/KW"
-                if(not vs12_adapter.init_protocol(serOptolink)):        # type: ignore
-                    raise Exception(f"init_protocol {spr} failed")  # schlecht fuer KW Protokoll
-                logger.info(f"{spr} protocol initialized")
 
 
             if utils.shutdown_event.is_set():
@@ -984,7 +973,6 @@ def run_main() -> None:
                 if(reset_retry_counters_time > 0) and (time.monotonic() >= reset_retry_counters_time):
                     state.num_restarts = 0
                     non_usb_failures = 0
-                    state.num_vicon_tries = 0
                     reset_retry_counters_time = -1
                 
         except SystemExit:
