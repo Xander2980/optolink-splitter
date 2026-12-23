@@ -1,4 +1,5 @@
 import socket
+from queue import Queue, Empty, Full
 
 from logger_util import logger
 import utils
@@ -7,7 +8,7 @@ import utils
 #logger = logging.getLogger("tcptest.txt")
 
 class TcpServer:
-    def __init__(self, host: str, port: int, verbose: bool = False):
+    def __init__(self, host: str, port: int, verbose: bool = False, legacy_idle=0.1):
         self.host = host
         self.port = port
         self.verbose = verbose
@@ -18,48 +19,39 @@ class TcpServer:
         self.client_socket = None
         self.client_address = None
 
-        self.received_data = ""
+        self.requests = Queue(maxsize=128)
+        if legacy_idle is not None and legacy_idle <= 0:
+            raise ValueError("legacy_idle must be positive or None")
+        self.legacy_idle = legacy_idle
         self.exit_flag = False
 
     # ---------------------------------------------------------
     # Startet den Server
     # ---------------------------------------------------------
-    def run(self):
-        self.exit_flag = False
-        self.received_data = ""
+    def run(self) -> None:
+        if self.exit_flag:
+            return
+        self.requests = Queue(maxsize=128)
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.server_socket = sock
+        try:
+            if self.exit_flag:
+                return
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind((self.host, self.port))
+            sock.listen(1)
+            logger.info(f"TCP Server listening on {self.host}:{self.port}")
+            self._wait_for_client()
+            sock.close()
+            self.server_socket = None
+            self._listen()
+        finally:
+            self.stop()
 
-        self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-
-        # Sofortige Port-Wiederverwendung
-        self.server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-
-        # Binden + Listen
-        self.server_socket.bind((self.host, self.port))
-        self.server_socket.listen(1)
-
-        logger.info(f"TCP Server listening on {self.host}:{self.port}")
-        #print(f"TCP Server listening on {self.host}:{self.port}")
-
-        # warten auf Client
-        self._wait_for_client()
-
-        if not self.server_socket: return
-
-        # Server-Socket nicht mehr noetig
-        self.server_socket.close()
-        self.server_socket = None
-
-        # empfangen, bis exit oder FIN
-        self._listen()
-
-        # Nach Empfang -> alles schliessen
-        self.stop()
-
-    
     # ---------------------------------------------------------
     # auf Verbindung warten (Endlosschleife)
     # ---------------------------------------------------------
-    def _wait_for_client(self):
+    def _wait_for_client(self) -> None:
         if not self.server_socket or self.exit_flag:
             return
         
@@ -80,89 +72,74 @@ class TcpServer:
     # ---------------------------------------------------------
     # Empfangen (Endlosschleife)
     # ---------------------------------------------------------
-    def _listen(self):
+    def _enqueue(self, data: bytes) -> None:
+        msg = data.decode("utf-8").strip().replace('"', "").replace("'", "")
+        if msg:
+            self.requests.put_nowait(msg)
+            utils.work_event.set()
+
+    def _listen(self) -> None:
         if not self.client_socket or self.exit_flag:
             return
-        
-        self.client_socket.settimeout(0.5)
-
-        while self.client_socket and not self.exit_flag:
-            try:
-                data = self.client_socket.recv(1024)
-
-                if not data:
-                    logger.info("TCP Connection ended (FIN)")
+        sock = self.client_socket
+        sock.settimeout(self.legacy_idle if self.legacy_idle is not None else 0.5)
+        buffer = bytearray()
+        try:
+            while not self.exit_flag:
+                try:
+                    chunk = sock.recv(4096)
+                except socket.timeout:
+                    # Compatibility for old clients which send no delimiter.
+                    # Set legacy_idle=None for reliable newline/NUL framing.
+                    if buffer and self.legacy_idle is not None:
+                        self._enqueue(buffer)
+                        buffer.clear()
+                    continue
+                if not chunk:
                     break
-
-                if self.verbose:
-                    logger.info(f"TCP recd: {utils.bbbstr(data)}")
-
-                msg = (
-                    data.decode("utf-8")
-                    .strip()
-                    .replace("\0", "")
-                    .replace("\r", "")
-                    .replace("\n", "")
-                    .replace('"', "")
-                    .replace("'", "")
-                )
-
-                if msg:
-                    if self.verbose:
-                        logger.info(f"TCP recd: {msg}")
-
-                    m = msg.lower()
-
-                    if(self.command_callback) and self.command_callback(m,2):
-                        if self.verbose:
-                            logger.info("command_callback performed")
-                        pass
-                    else:
-                        self.received_data = msg
-
-            except socket.timeout:
-                # keine Daten → einfach exit_flag erneut pruefen
-                continue
-
-            except ConnectionError:
-                logger.warning("TCP Connection lost")
-                break
-
-            except Exception:
-                logger.exception("_listen")
-                break
+                buffer.extend(chunk.replace(b"\x00", b"\n").replace(b"\r", b"\n"))
+                while b"\n" in buffer:
+                    frame, _, remainder = buffer.partition(b"\n")
+                    if len(frame) > 8192:
+                        raise ValueError("TCP frame too long")
+                    buffer = bytearray(remainder)
+                    self._enqueue(frame)
+                if len(buffer) > 8192:
+                    raise ValueError("TCP frame too long")
+        except (OSError, UnicodeError, ValueError, Full) as exc:
+            logger.warning(f"TCP session closed: {exc}")
 
     # ---------------------------------------------------------
     # Sendet Antwort an den Client
     # ---------------------------------------------------------
-    def send(self, data):
+    def send(self, data) -> None:
         if isinstance(data, str):
             if self.verbose:
                 logger.info(f"TCP send: {data}")
             data = data.encode("utf-8") + b"\n"
 
         try:
-            self.client_socket.send(data)
+            sock = self.client_socket
+            if sock is not None:
+                sock.sendall(data)
             if self.verbose:
                 logger.info(f"TCP sent: {utils.bbbstr(data)}")
-        except Exception as e:
+        except OSError as e:
             logger.warning(f"TCP send failed: {e}, data: {repr(str(data))}")
 
     # ---------------------------------------------------------
     # Holt gespeicherte Nachricht
     # ---------------------------------------------------------
     def get_request(self) -> str:
-        msg = self.received_data
-        self.received_data = ""
-        return msg
+        try:
+            return self.requests.get_nowait() if not self.exit_flag else ""
+        except Empty:
+            return ""
 
     # ---------------------------------------------------------
     # Schliesst alles
     # ---------------------------------------------------------
-    def stop(self):
-        if self.exit_flag: 
-            return
-
+    def stop(self) -> None:
         logger.info("closing TCP Server")
 
         self.exit_flag = True
@@ -170,14 +147,14 @@ class TcpServer:
         try:
             if self.client_socket:
                 self.client_socket.close()
-        except:
+        except OSError:
             pass
         self.client_socket = None
 
         try:
             if self.server_socket:
                 self.server_socket.close()
-        except:
+        except OSError:
             pass
         self.server_socket = None
 

@@ -80,6 +80,8 @@ def read_datapoint(addr:int, rdlen:int, ser:serial.Serial) -> bytes:
     return data
 
 def read_datapoint_ext(addr:int, rdlen:int, ser:serial.Serial) -> tuple[int, int, bytearray]: 
+    if not 0 <= addr <= 0xFFFF or not 1 <= rdlen <= 255:
+        raise ValueError("Invalid VS2 read address or length")
     outbuff = bytearray(8)
     outbuff[0] = 0x41   # 0x41 Telegrammstart
     outbuff[1] = 0x05   # Len Payload, hier immer 5
@@ -96,7 +98,7 @@ def read_datapoint_ext(addr:int, rdlen:int, ser:serial.Serial) -> tuple[int, int
     #print("R tx", utils.bbbstr(outbuff))
 
     # return retcode, addr, data
-    retcode, raddr, data = receive_telegr(True, False, ser)
+    retcode, raddr, data = receive_telegr(True, False, ser, expected_function=1, expected_address=addr, expected_length=rdlen)
     # haus-fixes: Antwort muss zur Anfrage passen (verspaetete Antworten nicht falsch zuordnen) – upstream #258
     if (retcode == 0x01) and ((raddr != addr) or (len(data) != rdlen)):
         logger.error(f"VS2 response mismatch: requested {addr:04X}/{rdlen}, got {raddr:04X}/{len(data)}")
@@ -111,6 +113,8 @@ def write_datapoint(addr:int, data:bytes, ser:serial.Serial) -> bool:
 
 def write_datapoint_ext(addr:int, data:bytes, ser:serial.Serial) -> tuple[int, int, bytearray]:
     wrlen = len(data)
+    if not 0 <= addr <= 0xFFFF or not 1 <= wrlen <= 250:
+        raise ValueError("Invalid VS2 write address or length")
     outbuff = bytearray(wrlen+8)
     outbuff[0] = 0x41   # 0x41 Telegrammstart
     outbuff[1] = 5 + wrlen  # Len Payload
@@ -128,7 +132,7 @@ def write_datapoint_ext(addr:int, data:bytes, ser:serial.Serial) -> tuple[int, i
     #print("W tx", utils.bbbstr(outbuff))
 
     # return retcode, addr, data
-    retcode, raddr, rdata = receive_telegr(True, False, ser)
+    retcode, raddr, rdata = receive_telegr(True, False, ser, expected_function=2, expected_address=addr)
     # haus-fixes: Write-Antwort muss zur angefragten Adresse gehoeren – upstream #258
     if (retcode == 0x01) and (raddr != addr):
         logger.error(f"VS2 write response mismatch: requested {addr:04X}, got {raddr:04X}")
@@ -138,6 +142,8 @@ def write_datapoint_ext(addr:int, data:bytes, ser:serial.Serial) -> tuple[int, i
 
 
 def do_request(ser:serial.Serial, fctcode:int, addr:int, rlen:int, data:bytes=b'', protid=0x00) -> tuple[int, int, bytearray]:
+    if not 0 <= addr <= 0xFFFF or not 0 <= rlen <= 255 or len(data) > 250 or not 0 <= fctcode <= 255 or not 0 <= protid <= 255:
+        raise ValueError("Invalid VS2 request fields")
     pldlen = 5 + len(data)
     outbuff = bytearray(pldlen + 3)  # + STX, LEN, CRC
     outbuff[0] = 0x41                # 0x41 Telegrammstart
@@ -159,7 +165,7 @@ def do_request(ser:serial.Serial, fctcode:int, addr:int, rlen:int, data:bytes=b'
     return receive_telegr(True, False, ser)
 
 
-def receive_telegr(resptelegr:bool, raw:bool, ser:serial.Serial, ser2:serial.Serial=None, mqtt_publ_callback=None) -> tuple[int, int, bytearray]:       # type: ignore
+def receive_telegr(resptelegr:bool, raw:bool, ser:serial.Serial, ser2:serial.Serial=None, mqtt_publ_callback=None, *, expected_function=None, expected_address=None, expected_length=None) -> tuple[int, int, bytearray]:       # type: ignore
     """
     Empfaengt ein VS2-Telegramm.
 
@@ -221,15 +227,17 @@ def receive_telegr(resptelegr:bool, raw:bool, ser:serial.Serial, ser2:serial.Ser
     dlen = -1
 
     # for up 30x100ms serial data is read. (we do 600x5ms)
-    for _ in range(600):
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline:
         time.sleep(0.005)
         try:
             inbytes = ser.read_all()
             if(inbytes):
                 inbuff += inbytes
                 alldata += inbytes
-        except:
-            utils.comm_error(True)
+        except (serial.SerialException, OSError):
+            if resptelegr:
+                utils.comm_error(True)
             return 0xAA, 0, retdata
 
         # ggf. gleich durchleiten 
@@ -250,14 +258,16 @@ def receive_telegr(resptelegr:bool, raw:bool, ser:serial.Serial, ser2:serial.Ser
                         retdata = alldata
                         if(mqtt_publ_callback):
                             mqtt_publ_callback(0x15, addr, retdata, msgid, msqn, fctcd, dlen)
-                        utils.comm_error(True)
+                        if resptelegr:
+                            utils.comm_error(True)
                         return 0x15, 0, retdata       # hier muesste ggf noch ein eventueller Rest des Telegrams abgewartet werden 
                     else:
                         logger.error(f"VS2 unknown first byte Error, {inbuff[0]:02X}")
                         retdata = alldata
                         if(mqtt_publ_callback):
                             mqtt_publ_callback(0x20, addr, retdata, msgid, msqn, fctcd, dlen)
-                        utils.comm_error(True)
+                        if resptelegr:
+                            utils.comm_error(True)
                         return 0x20, 0, retdata
                     # erstes Byte abtrennen
                     inbuff = inbuff[1:]
@@ -273,7 +283,8 @@ def receive_telegr(resptelegr:bool, raw:bool, ser:serial.Serial, ser2:serial.Ser
                     if(mqtt_publ_callback):
                         mqtt_publ_callback(0x41, addr, retdata, msgid, msqn, fctcd, dlen)
                     #if(raw): retdata = alldata
-                    utils.comm_error(True)
+                    if resptelegr:
+                        utils.comm_error(True)
                     return 0x41, 0, retdata  # hier muesste ggf noch ein eventueller Rest des Telegrams abgewartet werden
                 state = 2
 
@@ -287,7 +298,8 @@ def receive_telegr(resptelegr:bool, raw:bool, ser:serial.Serial, ser2:serial.Ser
                     if(mqtt_publ_callback):
                         mqtt_publ_callback(0xFD, addr, retdata, msgid, msqn, fctcd, dlen)
                     #if(raw): retdata = alldata
-                    utils.comm_error(True)
+                    if resptelegr:
+                        utils.comm_error(True)
                     return 0xFD, 0, retdata  # alldata?!
                 if(len(inbuff) >= pllen + 3):  # STX + Len + Payload + CRC
                     # receive complete
@@ -306,20 +318,32 @@ def receive_telegr(resptelegr:bool, raw:bool, ser:serial.Serial, ser2:serial.Ser
                         if(mqtt_publ_callback):
                             mqtt_publ_callback(0xFE, addr, retdata, msgid, msqn, fctcd, dlen)
                         if(raw): retdata = alldata
-                        utils.comm_error(True)
+                        if resptelegr:
+                            utils.comm_error(True)
                         return 0xFE, addr, retdata
                     if(inbuff[2] & 0x0F == 0x03):
                         #logger.info(f"Error Message {utils.bbbstr(retdata)} on 0x{addr:04x}")
                         if(mqtt_publ_callback):
                             mqtt_publ_callback(0x03, addr, retdata, msgid, msqn, fctcd, dlen)
                         if(raw): retdata = alldata
-                        utils.comm_error(False)
+                        if resptelegr:
+                            utils.comm_error(False)
                         return 0x03, addr, retdata
+                    if expected_function is not None and (
+                        (msgid & 0x0F) != 1 or fctcd != expected_function
+                        or addr != expected_address
+                        or (expected_length is not None and (dlen != expected_length or len(retdata) != expected_length))
+                    ):
+                        logger.error("VS2 response does not match request")
+                        if resptelegr:
+                            utils.comm_error(True)
+                        return 0xFC, addr, retdata
                     #success
                     if(mqtt_publ_callback):
                         mqtt_publ_callback(0x01, addr, retdata, msgid, msqn, fctcd, dlen)
                     if(raw): retdata = alldata
-                    utils.comm_error(False)
+                    if resptelegr:
+                        utils.comm_error(False)
                     return 0x01, addr, retdata
     # timout if get to here
     if(settings.show_opto_rx):
@@ -327,42 +351,18 @@ def receive_telegr(resptelegr:bool, raw:bool, ser:serial.Serial, ser2:serial.Ser
     if(mqtt_publ_callback):
         mqtt_publ_callback(0xFF, addr, retdata, msgid, msqn, fctcd, dlen)
     if(raw): retdata = alldata
-    utils.comm_error(True)
+    if resptelegr:
+        utils.comm_error(True)
     return 0xFF, addr, retdata
 
 
-def receive_fullraw(eot_time, timeout, ser:serial.Serial, ser2:serial.Serial=None) -> tuple[int, bytearray]:        # type: ignore
-    # times in seconds
-    inbuff = b''
-    start_time = time.monotonic()
-    last_receive_time = start_time
-
-    while True:
-        time.sleep(0.005)
-        # Zeichen vom Serial Port lesen
-        inbytes = ser.read_all()
-
-        if inbytes:
-            # Daten zum Datenpuffer hinzufuegen
-            inbuff += inbytes
-            last_receive_time = time.monotonic()
-            if(ser2 is not None):
-                ser2.write(inbytes)
-        elif inbuff and (time.monotonic() > last_receive_time + eot_time):
-            # if data received and no further receive since more than eot_time
-            if(settings.show_opto_rx):
-                print("rx", utils.bbbstr(inbuff))
-            utils.comm_error(False)
-            return 0x01, bytearray(inbuff)
-
-        if(time.monotonic() > start_time + timeout):
-            if(settings.show_opto_rx):
-                print("rx fullraw timeout", utils.bbbstr(inbuff))
-            utils.comm_error(True)
-            return 0xFF, bytearray(inbuff)
+def receive_fullraw(eot_time: float, timeout: float, ser: serial.Serial, ser2=None) -> tuple[int, bytearray]:
+    retcode, data = utils.receive_raw_serial(eot_time, timeout, ser, ser2)
+    utils.comm_error(retcode != 1)
+    return retcode, data
 
 
-def calc_crc(telegram) -> int:
+def calc_crc(telegram: bytes) -> int:
     # CRC, a modulo-256 addition of bytes from Block Length and the additional bytes.
     firstbyte = 1  # ignore leading STX 0x41
     lastbyte = telegram[1] + 1  # len payload + len byte itself

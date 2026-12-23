@@ -241,3 +241,56 @@ A compact and practical 3D-printable case designed for Raspberry Pi 2 & 3 includ
 This software is **not affiliated with, endorsed by, or associated with Viessmann** in any way. The terms Vitoconnect, Optolink, Vitocal, ViCare, etc. refer to Viessmann products and technologies. All product and brand names mentioned belong to their respective owners.<br>
 It is provided **as-is**, without any warranties or guarantees. The authors assume no liability for any issues arising from its use. 
 
+
+
+## Local Raspberry Pi robustness changes
+
+The local fork keeps the existing VS1/VS2, Vitoconnect, MQTT and TCP interfaces. No additional runtime services are required. Use a stable serial path such as `/dev/serial/by-id/...` for a USB adapter; do not automatically select another device when the configured adapter is missing.
+
+Optional settings in `settings_ini.py` (defaults in `settings_ini.py.example`):
+
+- `usb_reconnect_forever = True`: retry a disconnected serial adapter with capped exponential backoff; `restart_delay` and `restart_max_delay` control the delay.
+- `poll_read_retries = 1`: retry transient read errors only, never writes; 0..3.
+- `poll_stale_after = 0`: derive the freshness deadline from the configured polling interval and cycle group, or specify a positive number of seconds. Once-only datapoints do not expire by time but are invalidated on reconnect.
+- `set_write_allowlist = None`: preserve legacy access; use a set of explicitly writable datapoint names (or an empty set to disable /set). Use `cmnd_write_allowed = False` to disable generic raw writes and `write_limits` to constrain numeric values.
+- `tcp_legacy_idle = 0.1`: legacy unframed commands use an idle gap. Use `None` to require reliable newline/CR/NUL-delimited messages. TCP should be bound to a trusted interface.
+
+MQTT keeps the original data topics and combined `<base>/LWT`. The additional `<base>/status/optolink` reports protocol readiness while MQTT is connected; `stats` reports both connection states. Each polling datapoint publishes retained `<base>/quality/<name>` (online/offline) and `<base>/quality/<name>/last_success` (Unix timestamp or null). Re-run the existing Home Assistant discovery publisher for new per-datapoint availability on supported single-state entities. Existing discovery configurations remain usable. The combined LWT remains authoritative after a broker disconnect because MQTT permits only one Last Will per client.
+
+Hardware-free checks: `python -m compileall -q .` and `python -m unittest discover -s tests -v`. Validate the serial protocol and actual Raspberry Pi hardware before production deployment.
+
+
+## Advanced branch: local Control Center
+
+The optional advanced modules run inside the splitter, without new runtime packages. They do not add automatic heating control. The dashboard is read-only and defaults to `http://127.0.0.1:8080/` on the Pi. For secure remote access use `ssh -L 8080:127.0.0.1:8080 pi@<pi-ip>`, then open `http://localhost:8080/` on your computer. To enable LAN access explicitly, set `web_host` to the Pi's LAN address and provide the service environment variable `OPTOLINK_WEB_PASSWORD` (minimum 12 characters; username `optolink`). HTTP Basic authentication is not encrypted; use only a trusted isolated LAN or an existing TLS reverse proxy. To allow LAN access without a password, set `web_require_password` to `False` (read-only data becomes visible to every device on the LAN). Never expose this port publicly. No web write endpoints exist. The HTTP API is `GET /api/status`.
+
+All settings are in the `advanced` dictionary in `settings_ini.py.example`. Restart the service after changing these settings. The existing poll list and MQTT topics are preserved. The scheduler takes ownership only of explicitly configured override names with positive legacy cycle groups. Other points follow legacy cycles; errors on managed points cause cooldown and repeated device errors are marked suspected unsupported, not deleted. Existing same-address byte/bit coalescing remains for legacy polls. Bus-load estimation is for override jobs only, not total physical bus utilization. No speculative reads spanning unverified memory addresses are made.
+
+To enable heating statistics map the actual poll-list names in `heating_names` using roles `burner` (0/1), `modulation` (percent), `boiler`, `boiler_target`, `flow`, `return` (temperatures in °C). Choose short enough read intervals; missing or old observations are not extrapolated. The starts today and rolling counts are observation-based since service start, not the controller's lifetime counters. The local history is bounded and RAM-only. The unchanged-value rule is a warning, not evidence of a broken sensor. Set plausibility ranges only for documented values/units.
+
+The device identification reads four bytes at 0x00f8 and reports raw hex; model/firmware labels require a verified user-provided mapping. `firmware_datapoint` can specify a verified read-only address and length; it reports raw hex. Profiles use the exact fingerprint as a key; example shape (placeholders, NOT real device values):
+
+```python
+# Replace with actual verified fingerprint, name, address and raw value limits.
+# Do not copy arbitrary addresses into a production profile.
+# advanced["device_profiles"] = {
+#     "00000000": {"name": "verified model", "firmware": "verified version",
+#                  "expected_datapoints": ["exact poll name"],
+#                  "writable": {"1234": {"length": 1, "raw_limits": (0, 0), "signed": False}}}
+# }
+```
+
+`read_only` blocks MQTT/TCP writes, including opaque raw/request messages (Vitoconnect pass-through is intentionally unaffected). `verified_writes` is opt-in for readback-compatible writes: pre-read, suppress unchanged writes, rate limit, issue once, read back, compare, audit UUID. With verification or profile enforcement enabled opaque commands are rejected. A matching profile restricts explicit writes to its raw bounds; use `require_profile_for_writes` to fail closed on unknown devices. Existing `cmnd_write_allowed`, `set_write_allowlist` and `write_limits` still apply. No automatic retry/rollback of writes. A verification error means the outcome is uncertain, not that the write was undone.
+
+Advanced telemetry is published under `<base>/advanced/{system,communication,heating,queues,device}` as JSON, with numeric subtopics and `<base>/advanced/errors`. Optional `mqtt_discovery` creates diagnostic sensors. Data freshness is still provided by the robustness branch; HTTP shows invalid values explicitly. A 100-entry error ring and 100-entry write audit are kept in RAM. The serial I/O counts refer to calls/bytes; transaction counters measure secondary/poll requests and forwarded responses, not physical frame counts. Verify actual device compatibility on the Raspberry Pi before deployment.
+
+
+### Extensible datapoint catalogs
+
+Copy additional Vitosoft TSV exports into `profiles/` and restart the splitter. Each list is discovered by its Model column and appears in the web Data Point Explorer, even without a corresponding JSON profile. The first six TSV columns must be Model, Parameter, Address, Conversion, ReadWrite, ByteLength. Original files are retained unmodified; the explorer shows the reliably aligned metadata. Multiple definitions at one address are deliberately retained. R/W in a catalog describes source metadata, NOT permission to write; no catalog entry automatically adds polls or enables writes.
+
+For automatic read-only role mapping, add a JSON manifest named after the profile (see `profiles/VScotHO1_72.json`). It defines the two-byte device ID, an explicit `hardware_indices` list, inclusive `software_min`/`software_max` byte bounds, exact existing poll-list names, addresses, lengths, factors, optional filters and signedness. Hardware and software indices are decimal integers from 0 to 255 in the JSON. Overlapping matches are rejected. Explicit advanced.heating_names and advanced.burner_states override automatic mappings. Catalog profiles never populate the write allowlist. Return temperature is deliberately not inferred from the flue temperature or an unconfirmed calculated value. A verified return sensor can be mapped explicitly. The internal start counter counts attempts; observed flame transitions are counted separately.
+
+The four identification bytes at `0x00F8` contain the two-byte device ID, hardware index at `0x00FA`, and software index at `0x00FB`. For example, `20cb034f` means device `20cb`, hardware `0x03`, software `0x4F` (79). The supplied `VScotHO1_72` profile accepts hardware indices `0x01` and `0x03` with software indices 72 through 89 (`0x48` through `0x59`), so this identification matches. Other hardware indices need an explicit compatibility entry. Older manifests using `version_min`/`version_max` retain their combined two-byte comparison; these fields cannot be mixed with the separate hardware/software constraints. If automatic mapping is enabled and no unique profile matches, identification logs a warning with the hardware and software indices.
+
+The supplied profile references the local catalog [profiles/vitosoft_VScotHO1_72.tsv](profiles/vitosoft_VScotHO1_72.tsv); 0x55DE=0x0B was observed during firing, 0=off is documented but still requires display confirmation. Only existing compatible active poll entries are mapped; no new heater addresses are polled by the catalog except the firmware index read for the matching HO1 profile. The complete identification remains the key for configured write profiles; a catalog match does not grant write access.
