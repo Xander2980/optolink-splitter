@@ -245,3 +245,8 @@ Die Software wird **ohne Gewähr** bereitgestellt. Die Autoren haften nicht für
 ## Unterstützen
 
 [![Unterstütze mich auf Ko-fi](https://img.shields.io/badge/Ko--fi-Unterst%C3%BCtze_mich-FF5E5B?style=flat-square&logo=ko-fi&logoColor=white)](https://ko-fi.com/xander29)
+
+## Tests
+
+    pip install pyserial paho-mqtt
+    python -m unittest discover -s tests

@@ -321,3 +321,8 @@ It is provided **as-is**, without any warranties or guarantees. The authors assu
 ## Support
 
 [![Support me on Ko-fi](https://img.shields.io/badge/Ko--fi-Support_me-FF5E5B?style=flat-square&logo=ko-fi&logoColor=white)](https://ko-fi.com/xander29)
+
+## Tests
+
+    pip install pyserial paho-mqtt
+    python -m unittest discover -s tests
