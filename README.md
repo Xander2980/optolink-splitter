@@ -2,6 +2,7 @@
 
 Language / Sprache: [English](README.en.md) | [Deutsch](README.md)
 
+[![Release](https://img.shields.io/github/v/release/Xander2980/optolink-splitter?logo=github)](https://github.com/Xander2980/optolink-splitter/releases)
 [![License GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Ask DeepWiki](https://img.shields.io/badge/Ask-DeepWiki-1e90ff)](https://deepwiki.com/Xander2980/optolink-splitter)
 
