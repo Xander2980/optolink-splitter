@@ -1,0 +1,81 @@
+{
+  "name": "VScotHO1_72",
+  "device_id": "20cb",
+  "hardware_indices": [1, 3],
+  "software_min": 72,
+  "software_max": 89,
+  "source": "profiles/vitosoft_VScotHO1_72.tsv",
+  "roles": {
+    "burner": {
+      "name": "flammenstatus",
+      "address": 21982,
+      "length": 1,
+      "scale": 1
+    },
+    "modulation": {
+      "name": "brenner_modulation",
+      "address": 21971,
+      "length": 1,
+      "scale": 1
+    },
+    "boiler": {
+      "name": "kesseltemperatur",
+      "address": 2050,
+      "length": 2,
+      "scale": 0.1
+    },
+    "boiler_target": {
+      "name": "kesseltemperatur_soll",
+      "address": 21850,
+      "length": 2,
+      "scale": 0.1
+    },
+    "flow": {
+      "name": "vorlauftemperatur",
+      "address": 2064,
+      "length": 2,
+      "scale": 0.1
+    },
+    "starts_counter": {
+      "name": "brennerstarts",
+      "address": 2186,
+      "length": 4,
+      "scale": 1
+    },
+    "hours_counter": {
+      "name": "brenner_betriebsstunden",
+      "address": 2215,
+      "length": 4,
+      "scale": 0.00027777778
+    },
+    "pump": {
+      "name": "interne_pumpe_drehzahl",
+      "address": 30304,
+      "length": 2,
+      "scale": 1,
+      "filter": "b:1:1"
+    },
+    "pump_hk1": {
+      "name": "hkp_hk1_drehzahl",
+      "address": 30307,
+      "length": 2,
+      "scale": 1,
+      "filter": "b:1:1"
+    },
+    "outside": {
+      "name": "aussentemperatur",
+      "address": 2048,
+      "length": 2,
+      "scale": 0.1,
+      "signed": true
+    }
+  },
+  "burner_states": {
+    "0": 0,
+    "11": 1
+  },
+  "firmware_datapoint": [
+    251,
+    1
+  ]
+}

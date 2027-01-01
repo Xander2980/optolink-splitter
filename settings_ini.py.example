@@ -41,6 +41,7 @@ mqtt_no_redundant = False       # if True, no previously published unchanged mes
 
 # TCP/IP ++++++++++++++++++++++++++
 tcpip_port = 65234              # TCP/IP port for communication (default: 65234, used by Viessdata; set None to disable TCP/IP)
+tcp_legacy_idle = 0.1          # None requires newline/NUL framing; legacy idle gap in seconds
 tcpip_host = "0.0.0.0"          # interface for TCP/IP, e.g. "127.0.0.1" for local only (haus-fixes)
 
 # Optolink Communication Timing ++++
@@ -70,12 +71,17 @@ dec_separator = ","             # Decimal separator for CSV output (default: ","
 no_logger_file = False          # if True the optolinksvs2_switch.log will not get written
 log_level = 20                  # DEBUG=10, INFO=20, WARNING=30, ERROR=40, CRITICAL=50,
 max_restarts = 5                # re-start limit. counter gets reset after retry_counters_reset minutes of successful operation 
+usb_reconnect_forever = True    # retry a disconnected Optolink USB adapter indefinitely
+restart_max_delay = 120         # cap exponential reconnect delay
+poll_read_retries = 1           # extra attempts for transient polling failures, never writes
+poll_stale_after = 0            # 0: automatic freshness; positive: override in seconds
 restart_delay = 10              # seconds delay before re-starting 
 max_vicon_tries = 3             # limit for vicon tries. if exceeded, continuing without vitoconnect
 max_comm_errors = 10            # optolink comm error threshold to init restart
 retry_counters_reset = 30       # minutes of sucessful operation to reset the retry counters 
 readback_delay_set = 1          # seconds delay between wirte via /set and reading back 
 cmnd_write_allowed = True       # False: write/writeraw/raw/request/fullraw via MQTT cmnd topic and TCP rejected; /set stays possible (haus-fixes)
+set_write_allowlist = None     # None preserves legacy /set access; use a set of allowed names or set() to disable
 write_limits = {}               # optional /set range per datapoint, e.g. {"neigung_hk1": (0.2, 3.5), "raumsoll_normal_hk1": (10, 25)} (haus-fixes)
 
 
@@ -94,3 +100,37 @@ w1sensors = {
 
 
 
+
+
+# Advanced diagnostics (optional; no extra services or runtime packages).
+# Default dashboard binds only to localhost. Use SSH forwarding for remote access.
+advanced = {
+    "enabled": True,
+    "web_enabled": True,
+    "web_host": "127.0.0.1",
+    "web_port": 8080,
+    # "web_host": "0.0.0.0",  # requires OPTOLINK_WEB_PASSWORD >= 12 chars; trusted LAN only
+    "web_require_password": True,  # False: LAN access without password (read-only dashboard, trusted LAN only)
+    "telemetry_interval": 10,
+    "history_points": 720,
+    "poll_overrides": {},  # exact poll-list names: {"name": {"seconds": 5, "priority": 8}}
+    "plausibility": {},    # exact names: {"name": (-40, 100)}; use correct units
+    "unchanged_warning_seconds": {},
+    "heating_names": {},   # map roles burner, modulation, boiler, boiler_target, flow, return to exact poll-list names
+    "heating_max_gap": 30,
+    "counter_max_gap": 900,  # seconds; rarely polled totals (starts, burner hours)
+    "short_burn_seconds": 300,
+    "read_only": False,     # blocks ALL secondary MQTT/TCP writes, including raw commands; not Vitoconnect
+    "verified_writes": False,  # opt in after confirming readback-compatible addresses
+    "write_min_interval": 2,
+    "detect_device": True,
+    "firmware_datapoint": None,  # (verified address, length); raw hex, never guessed
+    "device_profiles": {},  # exact 4-byte identity -> validated profile; see README
+    "require_profile_for_writes": False,
+    "mqtt_discovery": False,
+}
+
+# Additional catalogs: copy compatible Vitosoft TSV files and optional JSON profiles into profiles/.
+advanced["auto_catalog_profile"] = True
+# Explicit burner mapping overrides automatic profile state decoding if needed:
+# advanced["burner_states"] = {"0": 0, "11": 1}
