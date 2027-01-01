@@ -235,6 +235,15 @@ Below are examples of how this integration looks in different smart home environ
 ### Another Heating System Overview in Home Assistant & Command Buttons
 ![0b87f133-3285-4cb5-871c-87c66598d42d](https://github.com/user-attachments/assets/596c2f3d-24c3-406a-854b-4679ce0643d7)
 
+## 🔧 Troubleshooting
+
+| Problem | Solution |
+|---|---|
+| Script does not start or values are missing | Start it in the console (`python optolinkvs2_switch.py`, virtual environment active) and read the messages |
+| Serial port not usable | Enable the serial port and disable the serial console |
+| Error `termios.error (22)` | On Raspberry Pi 3 or newer use `ttyAMA0` instead of `ttyS0` |
+| Vitoconnect 100 does not connect | Keep the power-on sequence, power Vitoconnect only at `awaiting VS2...` |
+
 ## :interrobang: Questions & Issues
 - Discussions & contact: [GitHub Discussions](https://github.com/philippoo66/optolink-splitter/discussions)
 - Bug reports: [GitHub Issues](https://github.com/philippoo66/optolink-splitter/issues)

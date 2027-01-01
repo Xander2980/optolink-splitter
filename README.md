@@ -198,6 +198,15 @@ Anleitung: [Wiki: Home-Assistant-Integration](https://github.com/philippoo66/opt
 ### Weitere Übersicht mit Befehlsknöpfen
 ![Übersicht mit Befehlsknöpfen](https://github.com/user-attachments/assets/596c2f3d-24c3-406a-854b-4679ce0643d7)
 
+## 🔧 Fehlerhilfe
+
+| Problem | Lösung |
+|---|---|
+| Skript startet nicht oder Werte fehlen | In der Konsole starten (`python optolinkvs2_switch.py`, virtuelle Umgebung aktiv) und die Meldungen lesen |
+| Serielle Schnittstelle nicht nutzbar | Serielle Schnittstelle aktivieren, serielle Konsole deaktivieren |
+| Fehler `termios.error (22)` | Ab Raspberry Pi 3 `ttyAMA0` statt `ttyS0` verwenden |
+| Vitoconnect 100 verbindet nicht | Einschaltreihenfolge einhalten, Vitoconnect erst bei `awaiting VS2...` einschalten |
+
 ## ⁉️ Fragen und Probleme
 - Diskussionen und Kontakt: [GitHub Discussions](https://github.com/philippoo66/optolink-splitter/discussions)
 - Fehlerberichte zum Original: [GitHub Issues](https://github.com/philippoo66/optolink-splitter/issues)
