@@ -22,6 +22,20 @@ Die aktuellen Entwicklungen stehen immer im [Version-Log](https://github.com/phi
 
 [![Unterstütze mich auf Ko-fi](https://img.shields.io/badge/Ko--fi-Unterst%C3%BCtze_mich-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/xander29)
 
+## 🖥️ Weboberfläche: Optolink Control Center
+
+Lokale Weboberfläche, die im Splitter selbst läuft (keine Cloud, keine zusätzlichen Pakete, **nur Lesezugriff**). Bereiche: Übersicht, Verlauf, Datenpunkte, Katalog, System und Ereignisse.
+
+![Optolink Control Center](docs/images/control-center.png)
+
+**Einschalten:** den Block `advanced` aus `settings_ini.py.example` in deine `settings_ini.py` übernehmen (`enabled` und `web_enabled` auf `True`) und den Dienst neu starten.
+
+**Aufrufen:** standardmäßig nur auf dem Pi unter `http://127.0.0.1:8080/`. Von einem anderen Rechner per SSH-Tunnel: `ssh -L 8080:127.0.0.1:8080 pi@<pi-ip>`, dann `http://localhost:8080/`.
+
+**Zugriff im LAN:** `web_host` auf die LAN-Adresse des Pi setzen und die Umgebungsvariable `OPTOLINK_WEB_PASSWORD` (mindestens 12 Zeichen, Benutzer `optolink`) für den Dienst hinterlegen. Mit `web_require_password: False` geht es ohne Passwort, dann sieht jedes Gerät im LAN die Daten. Ohne TLS wird das Passwort unverschlüsselt übertragen; mit `web_ssl_cert` und `web_ssl_key` läuft die Oberfläche über HTTPS. Den Port nie ins Internet freigeben.
+
+Werte für die Brennerstatistik (`heating_names`), Gerätekataloge in `profiles/` und weitere Optionen sind in der [englischen README](README.en.md#%EF%B8%8F-web-interface-optolink-control-center) beschrieben.
+
 ## 🎉 Neuigkeiten
 - [**Version 1.11.4.0**](https://github.com/philippoo66/optolink-splitter/wiki/990-Version-Log#version-11140) **Schaltzeiten als Klartext über /set:** Schaltzeiten (Heizung, Warmwasser, Zirkulation) lassen sich jetzt als Klartext schreiben,<br>
 z. B. Topic `vito/circulation_monday/set`, <br>
@@ -198,20 +212,6 @@ Anleitung: [Wiki: Home-Assistant-Integration](https://github.com/philippoo66/opt
 
 ### Weitere Übersicht mit Befehlsknöpfen
 ![Übersicht mit Befehlsknöpfen](https://github.com/user-attachments/assets/596c2f3d-24c3-406a-854b-4679ce0643d7)
-
-## 🖥️ Weboberfläche: Optolink Control Center
-
-Lokale Weboberfläche, die im Splitter selbst läuft (keine Cloud, keine zusätzlichen Pakete, **nur Lesezugriff**). Bereiche: Übersicht, Verlauf, Datenpunkte, Katalog, System und Ereignisse.
-
-![Optolink Control Center](docs/images/control-center.png)
-
-**Einschalten:** den Block `advanced` aus `settings_ini.py.example` in deine `settings_ini.py` übernehmen (`enabled` und `web_enabled` auf `True`) und den Dienst neu starten.
-
-**Aufrufen:** standardmäßig nur auf dem Pi unter `http://127.0.0.1:8080/`. Von einem anderen Rechner per SSH-Tunnel: `ssh -L 8080:127.0.0.1:8080 pi@<pi-ip>`, dann `http://localhost:8080/`.
-
-**Zugriff im LAN:** `web_host` auf die LAN-Adresse des Pi setzen und die Umgebungsvariable `OPTOLINK_WEB_PASSWORD` (mindestens 12 Zeichen, Benutzer `optolink`) für den Dienst hinterlegen. Mit `web_require_password: False` geht es ohne Passwort, dann sieht jedes Gerät im LAN die Daten. Ohne TLS wird das Passwort unverschlüsselt übertragen; mit `web_ssl_cert` und `web_ssl_key` läuft die Oberfläche über HTTPS. Den Port nie ins Internet freigeben.
-
-Werte für die Brennerstatistik (`heating_names`), Gerätekataloge in `profiles/` und weitere Optionen sind in der [englischen README](README.en.md#advanced-branch-local-control-center) beschrieben.
 
 ## 🔧 Fehlerhilfe
 
